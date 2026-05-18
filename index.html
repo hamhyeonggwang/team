@@ -1168,9 +1168,21 @@ select.glass-input { cursor: pointer; min-height: 52px; }
 
 <script>
 /* ══════════════════════════════════════
-   CONFIG — GAS URL을 여기에 입력하세요
+   API — Vercel serverless (/api/chat, /api/save)
 ══════════════════════════════════════ */
-const GAS_URL = 'YOUR_GAS_URL_HERE'; // ← Apps Script 배포 URL
+async function callAI(prompt, maxTokens = 600) {
+  const res = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      max_tokens: maxTokens,
+      messages: [{ role: 'user', content: prompt }]
+    })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || data.error || 'AI 호출 실패');
+  return data.content?.[0]?.text || '';
+}
 
 /* ══════════════════════════════════════
    STATE
@@ -1326,24 +1338,14 @@ async function generateOneliner() {
 한국어로만 답변하세요. 친근하고 구체적으로.`;
 
   try {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 600,
-        messages: [{ role: 'user', content: prompt }]
-      })
-    });
-    const data = await res.json();
-    const text = data.content?.[0]?.text || '결과를 가져오지 못했습니다.';
+    const text = await callAI(prompt, 600);
     state.oneliner = text;
 
     const resultBox = document.getElementById('onelinerResult');
     document.getElementById('onelinerText').textContent = text;
     resultBox.classList.add('show');
   } catch(e) {
-    showToast('AI 호출 오류. API 키를 확인해주세요.');
+    showToast('AI 호출 오류. Vercel에 ANTHROPIC_API_KEY를 설정해주세요.');
     // Demo fallback
     const demo = `[서비스 정의문]\n"${user || '작업치료사'}가 ${ctx || '치료 세션 중'}에 ${prob.substring(0,20)}... 문제를 해결할 수 있도록 돕는 세션메모"\n\n[앱 이름 후보]\n1. 세션메모 — 빠른 임상 기록 앱\n2. 치료노트 — 수행 기록 자동화\n3. OT Log — 세션 데이터 수집기`;
     document.getElementById('onelinerText').textContent = demo;
@@ -1383,17 +1385,7 @@ async function generateMVP() {
 JSON만 출력하세요.`;
 
   try {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 500,
-        messages: [{ role: 'user', content: prompt }]
-      })
-    });
-    const data = await res.json();
-    const text = data.content?.[0]?.text || '{}';
+    const text = await callAI(prompt, 500);
     const clean = text.replace(/```json|```/g,'').trim();
     const parsed = JSON.parse(clean);
     ['must','should','nice'].forEach(col => {
@@ -1525,17 +1517,7 @@ async function generateUserFlow() {
 예: 홈 화면, 항목 선택, 기록 입력, 저장 완료, 결과 보기`;
 
   try {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 200,
-        messages: [{ role: 'user', content: prompt }]
-      })
-    });
-    const data = await res.json();
-    const text = data.content?.[0]?.text || '';
+    const text = await callAI(prompt, 200);
     const nodes = text.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);
     state.flowNodes = nodes;
     renderFlow();
@@ -1666,39 +1648,38 @@ async function saveToSheets() {
     kptTry: state.kpt.try.join(' / ')
   };
 
-  if (GAS_URL === 'YOUR_GAS_URL_HERE') {
-    // Demo mode: show what would be saved
-    setTimeout(() => {
+  try {
+    const res = await fetch('/api/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+
+    if (data.status === 'demo') {
       document.getElementById('saveResult').innerHTML =
         `<div style="background:rgba(61,200,224,0.12);border-radius:12px;padding:12px 14px;text-align:left;font-size:12px;line-height:1.7;color:var(--text-secondary);">
-          ⚠️ GAS URL이 설정되지 않았습니다. 아래 데이터가 저장될 예정이에요:<br><br>
+          ⚠️ GAS_URL이 설정되지 않았습니다. Vercel 환경 변수에 추가해주세요.<br><br>
           <strong>팀:</strong> ${payload.teamName} (${payload.teamSize}인)<br>
           <strong>문제:</strong> ${payload.problemStatement || '미입력'}<br>
           <strong>MUST:</strong> ${payload.mustFeatures || '미입력'}<br>
           <strong>KPT Keep:</strong> ${payload.kptKeep || '미입력'}
         </div>`;
-      btn.disabled = false;
-      document.getElementById('saveBtnText').textContent = '☁ Google Sheets에 저장';
-      showToast('GAS URL을 설정하면 실제 저장됩니다');
-    }, 1000);
-    return;
-  }
-
-  try {
-    await fetch(GAS_URL, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    document.getElementById('saveResult').textContent = '✓ 저장 완료! Google Sheets에서 확인해보세요.';
-    document.getElementById('gasDot').className = 'gas-dot ok';
-    document.getElementById('gasStatusText').textContent = '연결됨';
-    showToast('✓ 팀 결과가 저장됐습니다!');
+      document.getElementById('gasDot').className = 'gas-dot';
+      document.getElementById('gasStatusText').textContent = '미연결';
+      showToast('GAS_URL을 Vercel에 설정하면 실제 저장됩니다');
+    } else if (data.status === 'error') {
+      throw new Error(data.message);
+    } else {
+      document.getElementById('saveResult').textContent = '✓ 저장 완료! Google Sheets에서 확인해보세요.';
+      document.getElementById('gasDot').className = 'gas-dot ok';
+      document.getElementById('gasStatusText').textContent = '연결됨';
+      showToast('✓ 팀 결과가 저장됐습니다!');
+    }
   } catch(e) {
     document.getElementById('saveResult').textContent = '저장 중 오류가 발생했습니다.';
     document.getElementById('gasDot').className = 'gas-dot error';
-    showToast('저장 오류 — GAS URL을 확인해주세요');
+    showToast('저장 오류 — GAS_URL을 확인해주세요');
   }
 
   btn.disabled = false;
